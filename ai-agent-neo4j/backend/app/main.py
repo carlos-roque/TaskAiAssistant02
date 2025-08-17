@@ -1,0 +1,275 @@
+"""
+FastAPI Server for AI Agent
+Main application server providing REST API and WebSocket endpoints.
+"""
+
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import HTMLResponse
+import uvicorn
+import logging
+import os
+from typing import List
+import json
+from datetime import datetime
+
+from graph.agent_graph import get_ai_agent
+from tools.project_tools import get_project_tools
+from models.domain import (
+    CreateProjectRequest, CreateProcessTemplateRequest, SemanticSearchRequest,
+    ToolResponse
+)
+from database.connection import close_neo4j_connection
+
+# Configure logging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+# Create FastAPI app
+app = FastAPI(
+    title="AI Agent with LangGraph + Neo4j",
+    description="Local-first AI Agent for project and process management",
+    version="1.0.0"
+)
+
+# CORS middleware
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Initialize services
+ai_agent = None
+project_tools = None
+
+@app.on_event("startup")
+async def startup_event():
+    """Initialize services on startup"""
+    global ai_agent, project_tools
+    try:
+        logger.info("Starting AI Agent services...")
+        ai_agent = get_ai_agent()
+        project_tools = get_project_tools()
+        logger.info("✅ AI Agent services started successfully")
+    except Exception as e:
+        logger.error(f"❌ Failed to start services: {e}")
+        raise
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    """Cleanup on shutdown"""
+    logger.info("Shutting down AI Agent services...")
+    close_neo4j_connection()
+    logger.info("✅ AI Agent services stopped")
+
+# Health check endpoint
+@app.get("/health")
+async def health_check():
+    """Health check endpoint"""
+    return {
+        "status": "healthy",
+        "timestamp": datetime.now().isoformat(),
+        "services": {
+            "ai_agent": ai_agent is not None,
+            "project_tools": project_tools is not None
+        }
+    }
+
+# Chat endpoint for simple interactions
+@app.post("/chat")
+async def chat(request: dict):
+    """Simple chat endpoint"""
+    try:
+        message = request.get("message", "")
+        if not message:
+            raise HTTPException(status_code=400, detail="Message is required")
+        
+        response = ai_agent.process_input(message)
+        return {
+            "response": response,
+            "timestamp": datetime.now().isoformat()
+        }
+    except Exception as e:
+        logger.error(f"Chat error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+# Graph visualization endpoint
+@app.get("/graph/data")
+async def get_graph_data():
+    """Get simple graph data for visualization"""
+    try:
+        from database.connection import get_neo4j_connection
+        db = get_neo4j_connection()
+        
+        # Simple query to get nodes and their basic info
+        query = """
+        MATCH (n)
+        RETURN n.id as id, n.name as name, labels(n)[0] as type, 
+               n.description as description, n.owner as owner
+        """
+        
+        results = db.execute_query(query)
+        nodes = []
+        
+        for record in results:
+            if record['id']:  # Only include nodes with IDs
+                nodes.append({
+                    'id': record['id'],
+                    'name': record['name'] or record['id'],
+                    'type': record['type'] or 'Unknown',
+                    'description': record['description'] or '',
+                    'owner': record['owner'] or ''
+                })
+        
+        return {'nodes': nodes, 'total': len(nodes)}
+        
+    except Exception as e:
+        logger.error(f"Graph data error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+# Project management endpoints
+@app.post("/projects", response_model=ToolResponse)
+async def create_project(request: CreateProjectRequest):
+    """Create a new project"""
+    try:
+        return project_tools.create_project(request)
+    except Exception as e:
+        logger.error(f"Create project error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/projects")
+async def list_projects():
+    """List all projects"""
+    try:
+        response = project_tools.list_projects()
+        if response.success:
+            return {"projects": response.data}
+        else:
+            raise HTTPException(status_code=500, detail=response.error)
+    except Exception as e:
+        logger.error(f"List projects error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/processes", response_model=ToolResponse)
+async def create_process_template(request: CreateProcessTemplateRequest):
+    """Create a new process template"""
+    try:
+        return project_tools.create_process_template(request)
+    except Exception as e:
+        logger.error(f"Create process error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/processes")
+async def list_processes(project_id: str = None):
+    """List process templates"""
+    try:
+        response = project_tools.list_processes(project_id)
+        if response.success:
+            return {"processes": response.data}
+        else:
+            raise HTTPException(status_code=500, detail=response.error)
+    except Exception as e:
+        logger.error(f"List processes error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/search")
+async def semantic_search(request: SemanticSearchRequest):
+    """Perform semantic search"""
+    try:
+        response = project_tools.semantic_search(request)
+        if response.success:
+            return {"results": response.data}
+        else:
+            raise HTTPException(status_code=500, detail=response.error)
+    except Exception as e:
+        logger.error(f"Search error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+# WebSocket endpoint for real-time chat
+class ConnectionManager:
+    def __init__(self):
+        self.active_connections: List[WebSocket] = []
+
+    async def connect(self, websocket: WebSocket):
+        await websocket.accept()
+        self.active_connections.append(websocket)
+
+    def disconnect(self, websocket: WebSocket):
+        self.active_connections.remove(websocket)
+
+    async def send_personal_message(self, message: str, websocket: WebSocket):
+        await websocket.send_text(message)
+
+manager = ConnectionManager()
+
+@app.websocket("/ws")
+async def websocket_endpoint(websocket: WebSocket):
+    await manager.connect(websocket)
+    try:
+        while True:
+            # Receive message from client
+            data = await websocket.receive_text()
+            message_data = json.loads(data)
+            user_message = message_data.get("message", "")
+            
+            if user_message:
+                # Process with AI agent
+                response = ai_agent.process_input(user_message)
+                
+                # Send response back
+                response_data = {
+                    "type": "response",
+                    "message": response,
+                    "timestamp": datetime.now().isoformat()
+                }
+                await manager.send_personal_message(json.dumps(response_data), websocket)
+    
+    except WebSocketDisconnect:
+        manager.disconnect(websocket)
+    except Exception as e:
+        logger.error(f"WebSocket error: {e}")
+        error_data = {
+            "type": "error",
+            "message": f"Error: {str(e)}",
+            "timestamp": datetime.now().isoformat()
+        }
+        try:
+            await manager.send_personal_message(json.dumps(error_data), websocket)
+        except:
+            pass  # Connection might be closed
+        manager.disconnect(websocket)
+
+# Serve static files (frontend)
+app.mount("/static", StaticFiles(directory="../frontend"), name="static")
+
+@app.get("/", response_class=HTMLResponse)
+async def read_root():
+    """Serve the frontend"""
+    try:
+        with open("../frontend/index.html", "r") as f:
+            return HTMLResponse(content=f.read())
+    except FileNotFoundError:
+        return HTMLResponse(content="""
+        <html>
+            <head><title>AI Agent</title></head>
+            <body>
+                <h1>AI Agent Server</h1>
+                <p>Frontend not found. Server is running at:</p>
+                <ul>
+                    <li>API: <a href="/docs">/docs</a></li>
+                    <li>Health: <a href="/health">/health</a></li>
+                </ul>
+            </body>
+        </html>
+        """)
+
+if __name__ == "__main__":
+    host = os.getenv("APP_HOST", "0.0.0.0")
+    port = int(os.getenv("APP_PORT", 8000))
+    
+    logger.info(f"🚀 Starting AI Agent server at http://{host}:{port}")
+    uvicorn.run(app, host=host, port=port, reload=True)

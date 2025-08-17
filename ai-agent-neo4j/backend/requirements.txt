@@ -1,0 +1,12 @@
+langgraph
+langchain
+langchain-google-genai
+neo4j
+ollama
+fastapi
+uvicorn
+pydantic
+python-dotenv
+numpy
+sentence-transformers
+httpx

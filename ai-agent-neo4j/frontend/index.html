@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Agent - Project Management</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 20px;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.1);
+            overflow: hidden;
+        }
+
+        .header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 30px;
+            text-align: center;
+        }
+
+        .header h1 {
+            font-size: 2.5em;
+            margin-bottom: 10px;
+        }
+
+        .header p {
+            font-size: 1.1em;
+            opacity: 0.9;
+        }
+
+        .content {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 30px;
+            padding: 30px;
+        }
+
+        .chat-section {
+            display: flex;
+            flex-direction: column;
+            height: 500px;
+        }
+
+        .chat-header {
+            font-size: 1.5em;
+            font-weight: bold;
+            margin-bottom: 20px;
+            color: #333;
+        }
+
+        .chat-messages {
+            flex: 1;
+            border: 2px solid #e1e8ed;
+            border-radius: 15px;
+            padding: 20px;
+            overflow-y: auto;
+            background: #f8f9fa;
+            margin-bottom: 15px;
+        }
+
+        .message {
+            margin-bottom: 15px;
+            padding: 12px 16px;
+            border-radius: 12px;
+            max-width: 85%;
+        }
+
+        .message.user {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            margin-left: auto;
+        }
+
+        .message.bot {
+            background: #e9ecef;
+            color: #333;
+        }
+
+        .chat-input {
+            display: flex;
+            gap: 10px;
+        }
+
+        .chat-input input {
+            flex: 1;
+            padding: 12px 16px;
+            border: 2px solid #e1e8ed;
+            border-radius: 25px;
+            font-size: 16px;
+            outline: none;
+            transition: border-color 0.3s;
+        }
+
+        .chat-input input:focus {
+            border-color: #667eea;
+        }
+
+        .chat-input button {
+            padding: 12px 24px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 25px;
+            font-size: 16px;
+            cursor: pointer;
+            transition: transform 0.2s;
+        }
+
+        .chat-input button:hover {
+            transform: translateY(-2px);
+        }
+
+        .tools-section {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .tools-header {
+            font-size: 1.5em;
+            font-weight: bold;
+            margin-bottom: 20px;
+            color: #333;
+        }
+
+        .tool-card {
+            background: #f8f9fa;
+            border: 2px solid #e1e8ed;
+            border-radius: 15px;
+            padding: 20px;
+            margin-bottom: 15px;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+
+        .tool-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+        }
+
+        .tool-card h3 {
+            color: #667eea;
+            margin-bottom: 10px;
+        }
+
+        .tool-card p {
+            color: #666;
+            margin-bottom: 15px;
+        }
+
+        .tool-card button {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 20px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: transform 0.2s;
+        }
+
+        .tool-card button:hover {
+            transform: translateY(-1px);
+        }
+
+        .status {
+            text-align: center;
+            padding: 10px;
+            margin-bottom: 20px;
+            border-radius: 10px;
+        }
+
+        .status.connected {
+            background: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+
+        .status.disconnected {
+            background: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+
+        .examples {
+            margin-top: 20px;
+            padding: 20px;
+            background: #f8f9fa;
+            border-radius: 15px;
+        }
+
+        .examples h4 {
+            color: #667eea;
+            margin-bottom: 15px;
+        }
+
+        .examples ul {
+            list-style: none;
+        }
+
+        .examples li {
+            padding: 8px 0;
+            color: #666;
+            cursor: pointer;
+            transition: color 0.2s;
+        }
+
+        .examples li:hover {
+            color: #667eea;
+            font-weight: bold;
+        }
+
+        @media (max-width: 768px) {
+            .content {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🤖 AI Agent</h1>
+            <p>Local-first AI Agent with LangGraph + Neo4j Native Vectors</p>
+        </div>
+
+        <div id="status" class="status disconnected">
+            🔴 Disconnected - Connecting to server...
+        </div>
+
+        <div class="content">
+            <div class="chat-section">
+                <div class="chat-header">💬 Chat with AI Agent</div>
+                <div id="chatMessages" class="chat-messages">
+                    <div class="message bot">
+                        Hi! I'm your AI Agent. I can help you manage projects and processes. Try asking me to:
+                        <br>• Create a new project
+                        <br>• List existing projects
+                        <br>• Search for processes
+                        <br>• Create process templates
+                    </div>
+                </div>
+                <div class="chat-input">
+                    <input type="text" id="messageInput" placeholder="Type your message here..." 
+                           onkeypress="if(event.key==='Enter') sendMessage()">
+                    <button onclick="sendMessage()">Send</button>
+                </div>
+            </div>
+
+            <div class="tools-section">
+                <div class="tools-header">🛠️ Quick Actions</div>
+                
+                <div class="tool-card">
+                    <h3>📁 Create Project</h3>
+                    <p>Create a new project with name, description, and owner</p>
+                    <button onclick="sendQuickMessage('Create a new project called Solar Farm NY')">Try it</button>
+                </div>
+
+                <div class="tool-card">
+                    <h3>📋 List Projects</h3>
+                    <p>View all existing projects in the system</p>
+                    <button onclick="sendQuickMessage('What are the projects?')">Try it</button>
+                </div>
+
+                <div class="tool-card">
+                    <h3>🔍 Search</h3>
+                    <p>Find projects and processes using natural language</p>
+                    <button onclick="sendQuickMessage('Find a process about interconnection')">Try it</button>
+                </div>
+
+                <div class="tool-card">
+                    <h3>⚙️ Create Process</h3>
+                    <p>Create a new process template with tasks</p>
+                    <button onclick="sendQuickMessage('Create a process for interconnection')">Try it</button>
+                </div>
+
+                <div class="examples">
+                    <h4>💡 Example Queries</h4>
+                    <ul>
+                        <li onclick="sendQuickMessage(this.textContent)">Create a project for wind farm development</li>
+                        <li onclick="sendQuickMessage(this.textContent)">Show me all processes</li>
+                        <li onclick="sendQuickMessage(this.textContent)">Find projects related to renewable energy</li>
+                        <li onclick="sendQuickMessage(this.textContent)">Create a process for permit approval</li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let ws = null;
+        let isConnected = false;
+
+        function connect() {
+            const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+            const wsUrl = `${protocol}//localhost:8001/ws`;
+            
+            ws = new WebSocket(wsUrl);
+            
+            ws.onopen = function() {
+                isConnected = true;
+                updateStatus('connected', '🟢 Connected to AI Agent');
+            };
+            
+            ws.onmessage = function(event) {
+                const data = JSON.parse(event.data);
+                addMessage(data.message, 'bot');
+            };
+            
+            ws.onclose = function() {
+                isConnected = false;
+                updateStatus('disconnected', '🔴 Disconnected - Reconnecting...');
+                // Reconnect after 3 seconds
+                setTimeout(connect, 3000);
+            };
+            
+            ws.onerror = function(error) {
+                console.error('WebSocket error:', error);
+                isConnected = false;
+                updateStatus('disconnected', '🔴 Connection Error');
+            };
+        }
+
+        function updateStatus(status, message) {
+            const statusEl = document.getElementById('status');
+            statusEl.className = `status ${status}`;
+            statusEl.textContent = message;
+        }
+
+        function sendMessage() {
+            const input = document.getElementById('messageInput');
+            const message = input.value.trim();
+            
+            if (message && isConnected) {
+                addMessage(message, 'user');
+                ws.send(JSON.stringify({ message: message }));
+                input.value = '';
+            } else if (!isConnected) {
+                addMessage('Not connected to server', 'bot');
+            }
+        }
+
+        function sendQuickMessage(message) {
+            if (isConnected) {
+                addMessage(message, 'user');
+                ws.send(JSON.stringify({ message: message }));
+            }
+        }
+
+        function addMessage(text, sender) {
+            const messagesContainer = document.getElementById('chatMessages');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = `message ${sender}`;
+            messageDiv.textContent = text;
+            messagesContainer.appendChild(messageDiv);
+            messagesContainer.scrollTop = messagesContainer.scrollHeight;
+        }
+
+        // Connect on page load
+        connect();
+
+        // Check server health
+        async function checkHealth() {
+            try {
+                const response = await fetch('http://localhost:8001/health');
+                const data = await response.json();
+                console.log('Server health:', data);
+            } catch (error) {
+                console.error('Health check failed:', error);
+            }
+        }
+
+        checkHealth();
+    </script>
+</body>
+</html>

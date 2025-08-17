@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Agent - Graph Visualization</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+        }
+        
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 20px;
+            padding: 30px;
+            backdrop-filter: blur(10px);
+        }
+        
+        h1 {
+            text-align: center;
+            margin-bottom: 30px;
+        }
+        
+        .stats {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 20px;
+            margin-bottom: 30px;
+        }
+        
+        .stat-card {
+            background: rgba(255, 255, 255, 0.2);
+            padding: 20px;
+            border-radius: 15px;
+            text-align: center;
+        }
+        
+        .stat-number {
+            font-size: 2em;
+            font-weight: bold;
+            color: #4facfe;
+        }
+        
+        .nodes-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+            gap: 20px;
+        }
+        
+        .node-card {
+            background: rgba(255, 255, 255, 0.15);
+            border-radius: 15px;
+            padding: 20px;
+            border-left: 5px solid;
+        }
+        
+        .node-card.Project {
+            border-left-color: #4facfe;
+        }
+        
+        .node-card.ProcessTemplate {
+            border-left-color: #43e97b;
+        }
+        
+        .node-card.TaskTemplate {
+            border-left-color: #fa709a;
+        }
+        
+        .node-type {
+            font-size: 0.8em;
+            opacity: 0.8;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        
+        .node-name {
+            font-size: 1.2em;
+            font-weight: bold;
+            margin: 10px 0;
+        }
+        
+        .node-description {
+            font-size: 0.9em;
+            opacity: 0.9;
+            line-height: 1.4;
+        }
+        
+        .node-owner {
+            font-size: 0.8em;
+            margin-top: 10px;
+            opacity: 0.7;
+        }
+        
+        .loading {
+            text-align: center;
+            padding: 50px;
+        }
+        
+        .refresh-btn {
+            background: #4facfe;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 10px;
+            cursor: pointer;
+            margin-bottom: 20px;
+        }
+        
+        .refresh-btn:hover {
+            background: #369ae6;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🌐 AI Agent Graph Visualization</h1>
+        
+        <button class="refresh-btn" onclick="loadGraphData()">🔄 Refresh Data</button>
+        
+        <div class="stats" id="stats">
+            <div class="stat-card">
+                <div class="stat-number" id="totalNodes">-</div>
+                <div>Total Nodes</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-number" id="projectCount">-</div>
+                <div>Projects</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-number" id="processCount">-</div>
+                <div>Process Templates</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-number" id="taskCount">-</div>
+                <div>Task Templates</div>
+            </div>
+        </div>
+        
+        <div id="loading" class="loading">
+            Loading graph data...
+        </div>
+        
+        <div id="nodes-container" class="nodes-grid" style="display: none;">
+        </div>
+    </div>
+
+    <script>
+        async function loadGraphData() {
+            try {
+                document.getElementById('loading').style.display = 'block';
+                document.getElementById('nodes-container').style.display = 'none';
+                
+                const response = await fetch('http://localhost:8001/graph/data');
+                const data = await response.json();
+                
+                // Update stats
+                document.getElementById('totalNodes').textContent = data.total;
+                
+                const projects = data.nodes.filter(n => n.type === 'Project');
+                const processes = data.nodes.filter(n => n.type === 'ProcessTemplate');
+                const tasks = data.nodes.filter(n => n.type === 'TaskTemplate');
+                
+                document.getElementById('projectCount').textContent = projects.length;
+                document.getElementById('processCount').textContent = processes.length;
+                document.getElementById('taskCount').textContent = tasks.length;
+                
+                // Render nodes
+                const container = document.getElementById('nodes-container');
+                container.innerHTML = '';
+                
+                // Sort by type and then by name
+                const sortedNodes = data.nodes.sort((a, b) => {
+                    if (a.type !== b.type) {
+                        const typeOrder = ['Project', 'ProcessTemplate', 'TaskTemplate'];
+                        return typeOrder.indexOf(a.type) - typeOrder.indexOf(b.type);
+                    }
+                    return a.name.localeCompare(b.name);
+                });
+                
+                sortedNodes.forEach(node => {
+                    const nodeCard = document.createElement('div');
+                    nodeCard.className = `node-card ${node.type}`;
+                    
+                    nodeCard.innerHTML = `
+                        <div class="node-type">${node.type}</div>
+                        <div class="node-name">${node.name}</div>
+                        <div class="node-description">${node.description}</div>
+                        ${node.owner ? `<div class="node-owner">Owner: ${node.owner}</div>` : ''}
+                    `;
+                    
+                    container.appendChild(nodeCard);
+                });
+                
+                document.getElementById('loading').style.display = 'none';
+                document.getElementById('nodes-container').style.display = 'grid';
+                
+            } catch (error) {
+                console.error('Error loading graph data:', error);
+                document.getElementById('loading').innerHTML = `
+                    <div style="color: #ff6b6b;">
+                        ❌ Error loading graph data: ${error.message}
+                    </div>
+                `;
+            }
+        }
+        
+        // Load data when page loads
+        loadGraphData();
+    </script>
+</body>
+</html>
