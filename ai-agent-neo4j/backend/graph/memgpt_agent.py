@@ -9,10 +9,27 @@ import logging
 from typing import Dict, List, Optional, Any
 from datetime import datetime
 
-from memgpt import Agent, create_client
-from memgpt.client.client import LocalClient
-from memgpt.schemas.agent import CreateAgentRequest
-from memgpt.schemas.message import Message
+logger = logging.getLogger(__name__)
+
+try:
+    # Import for MemGPT v0.2.4
+    from memgpt.agent import Agent
+    from memgpt.config import MemGPTConfig
+    from memgpt.persistence_manager import LocalStateManager
+    from memgpt.memory import ChatMemory
+    import memgpt.system as system
+    import memgpt.utils as utils
+    
+    MEMGPT_AVAILABLE = True
+    logger.info("MemGPT v0.2.4 successfully imported")
+except ImportError as e:
+    logger.warning(f"MemGPT not available: {e}")
+    MEMGPT_AVAILABLE = False
+    # Dummy classes for fallback
+    class Agent:
+        pass
+    class MemGPTConfig:
+        pass
 
 from tools.project_tools import get_project_tools
 from models.domain import (
@@ -27,92 +44,58 @@ class MemGPTAIAgent:
         self.gemini_api_key = os.getenv("GEMINI_API_KEY")
         self.project_tools = get_project_tools()
         
-        # Initialize MemGPT client
-        self.client = None
+        # Initialize MemGPT agent
         self.agent = None
+        self.persistence_manager = None
         self._initialize_memgpt()
         
     def _initialize_memgpt(self):
         """Initialize MemGPT agent with AI workflow tools"""
-        try:
-            # Create MemGPT client
-            self.client = create_client()
+        if not MEMGPT_AVAILABLE:
+            logger.warning("MemGPT not available, using fallback mode")
+            self.agent = None
+            return
             
-            # Define agent configuration
-            agent_config = {
-                "name": "ai_workflow_agent",
-                "preset": "memgpt_chat",
-                "persona": """You are an AI Agent specialized in project and process management. 
-                
+        try:
+            # Initialize MemGPT v0.2.4 agent
+            from memgpt.presets.presets import add_default_tools
+            
+            # Create persistence manager
+            self.persistence_manager = LocalStateManager()
+            
+            # Set up memory
+            persona = """You are an AI Agent specialized in project and process management. 
+
 Your role:
-- Help users manage projects, processes, and tasks
+- Help users manage projects, processes, and tasks  
 - Maintain workflow state across conversations
 - Guide users through multi-step operations
 - Remember user preferences and context
-                
+
 Key workflows you orchestrate:
 1. Project creation and management
-2. Process template creation and editing
+2. Process template creation and editing  
 3. Task management within processes
 4. Semantic search across knowledge graph
-                
-Memory usage:
-- Core memory: Current workflow state, user context
-- Archival memory: Past conversations, learned patterns
-                
-Always be helpful, context-aware, and maintain conversation continuity.""",
-                "human": "Carlos is a renewable energy project manager working on solar and wind farms. He prefers step-by-step guidance and detailed explanations.",
-                "system": """You have access to the following tools via function calls:
 
-1. create_project(name, description, owner) - Create new projects
-2. list_projects() - List all projects  
-3. create_process_template(name, description, owner, tasks) - Create process templates
-4. list_processes() - List process templates
-5. semantic_search(query, labels, limit) - Search knowledge graph
-6. get_process_details(process_id) - Get process with tasks
-7. update_task(process_id, task_id, updates) - Update task in process
+Always be helpful, context-aware, and maintain conversation continuity."""
 
-When users request workflow operations:
-1. Determine the appropriate tool to use
-2. Gather required information from user if needed  
-3. Execute the tool call
-4. Store results in memory for future reference
-5. Guide user through next steps if part of larger workflow
+            human = "Carlos is a renewable energy project manager working on solar and wind farms. He prefers step-by-step guidance and detailed explanations."
 
-Remember workflow state in core memory:
-- current_workflow: type of operation in progress
-- workflow_step: current step in multi-step process
-- context_data: relevant IDs, objects, user preferences"""
-            }
-            
             # Create agent
-            request = CreateAgentRequest(
-                name=agent_config["name"],
-                description="AI Agent for project and process workflow management"
+            self.agent = Agent(
+                interface=None,  # We'll handle interface ourselves
+                agent_state=None,  # Will be created automatically
+                user_id="carlos",
+                persona=persona,
+                human=human,
+                preset="memgpt_chat"
             )
             
-            # Try to get existing agent or create new one
-            try:
-                agents = self.client.list_agents()
-                existing_agent = next(
-                    (a for a in agents if a.name == agent_config["name"]), 
-                    None
-                )
-                if existing_agent:
-                    self.agent = existing_agent
-                    logger.info(f"Using existing MemGPT agent: {self.agent.id}")
-                else:
-                    self.agent = self.client.create_agent(request)
-                    logger.info(f"Created new MemGPT agent: {self.agent.id}")
-                    
-            except Exception as e:
-                logger.error(f"Error with agent creation: {e}")
-                # Fallback: create client without specific agent
-                self.client = create_client()
+            logger.info("MemGPT v0.2.4 agent initialized successfully")
                 
         except Exception as e:
             logger.error(f"Failed to initialize MemGPT: {e}")
-            self.client = None
             self.agent = None
     
     def _execute_tool_call(self, tool_name: str, parameters: Dict[str, Any]) -> ToolResponse:
@@ -155,37 +138,30 @@ Remember workflow state in core memory:
     def process_input(self, user_input: str, session_id: str = None) -> str:
         """Process user input with MemGPT memory management"""
         try:
-            if not self.client or not self.agent:
+            if not self.agent:
                 # Fallback to simple processing if MemGPT not available
                 return self._fallback_processing(user_input)
             
-            # Send message to MemGPT agent
-            response = self.client.user_message(
-                agent_id=self.agent.id,
-                message=user_input
-            )
+            # Process message with MemGPT v0.2.4 agent
+            response_messages = self.agent.step(user_input)
             
-            # Process any tool calls in the response
-            tool_results = []
-            for message in response.messages:
-                if hasattr(message, 'tool_calls') and message.tool_calls:
-                    for tool_call in message.tool_calls:
-                        result = self._execute_tool_call(
-                            tool_call.function.name,
-                            json.loads(tool_call.function.arguments)
-                        )
-                        tool_results.append(result)
-                        
-                        # Send tool result back to MemGPT
-                        self.client.user_message(
-                            agent_id=self.agent.id,
-                            message=f"Tool {tool_call.function.name} result: {result.message}"
-                        )
+            # Extract the assistant's response
+            if response_messages:
+                # Get the last assistant message
+                for msg in reversed(response_messages):
+                    if hasattr(msg, 'role') and msg.role == 'assistant':
+                        return msg.text
+                    elif hasattr(msg, 'text'):
+                        return msg.text
+                
+                # Fallback to last message
+                last_msg = response_messages[-1]
+                if hasattr(last_msg, 'text'):
+                    return last_msg.text
+                else:
+                    return str(last_msg)
             
-            # Get final response from MemGPT
-            final_response = response.messages[-1].text if response.messages else "I'm processing your request..."
-            
-            return final_response
+            return "I'm processing your request..."
             
         except Exception as e:
             logger.error(f"MemGPT processing failed: {e}")
@@ -225,17 +201,15 @@ Remember workflow state in core memory:
     
     def get_agent_status(self) -> Dict[str, Any]:
         """Get agent status and memory info"""
-        if not self.client or not self.agent:
+        if not self.agent:
             return {"status": "fallback_mode", "memgpt_available": False}
         
         try:
-            # Get agent memory
-            memory = self.client.get_agent_memory(self.agent.id)
             return {
                 "status": "active",
                 "memgpt_available": True,
-                "agent_id": self.agent.id,
-                "memory_available": bool(memory)
+                "agent_type": "memgpt_v0.2.4",
+                "memory_available": hasattr(self.agent, 'memory') and self.agent.memory is not None
             }
         except Exception as e:
             return {"status": "error", "error": str(e), "memgpt_available": False}

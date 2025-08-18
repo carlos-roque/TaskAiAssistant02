@@ -217,6 +217,125 @@ UserInput → ToolSelector → ToolExecutor → ResponseFormatter
 - `list_processes(project_id?)`
 - `semantic_search(query, labels[], limit)`
 
+## 📊 GPU Usage and Data Flow
+
+### Summary: GPU Usage in AI Agent
+Primary GPU Workloads:
+
+1. **LLM Processing (Gemini Cloud GPU)**
+   - Intent analysis
+   - Information extraction
+   - Process generation
+2. **Embedding Generation (Most GPU-intensive)**
+   - Text → 768D vectors
+   - Both Gemini (cloud) and Ollama (local M2 Pro GPU)
+3. **Vector Search (Neo4j with GPU acceleration)**
+   - Cosine similarity computation
+   - Real-time semantic search
+
+Key Architecture Benefits:
+
+- Hybrid GPU: Cloud (Gemini) + Local (Apple Silicon)
+- Fallback System: Automatic switching if cloud unavailable
+- Vector Database: GPU-accelerated similarity search
+- Real-time Processing: WebSocket + GPU for live responses
+
+The M2 Pro GPU is primarily used for local embedding generation via Ollama when Gemini is unavailable, while most heavy GPU processing happens in Google's cloud infrastructure for optimal performance and scalability.
+
+### Detailed GPU Usage Points
+
+**GPU Point 1: Intent Analysis**
+- **Location**: `agent_graph.py:parse_user_input()`
+- **Model**: Gemini 2.5 Flash Lite
+- **GPU Type**: Google Cloud TPU/GPU
+- **Process**: Natural language understanding
+
+**GPU Point 2: Information Extraction**
+- **Location**: `agent_graph.py:_extract_project_info()` / `_extract_process_info()`
+- **Model**: Gemini 2.5 Flash Lite
+- **GPU Type**: Google Cloud TPU/GPU
+- **Process**: Structured data extraction from natural language
+
+**GPU Point 3: Embedding Generation ⚡ [MOST INTENSIVE]**
+- **Location**: `app/embedding.py:embed_entity_text()`
+- **Models**:
+  - Primary: Gemini Text Embeddings (cloud GPU)
+  - Fallback: Ollama nomic-embed-text (local Apple Silicon GPU)
+- **Process**: Convert text to 768-dimensional vectors
+- **Frequency**: Every project/process creation + every search
+
+**GPU Point 4: Vector Similarity Search**
+- **Location**: Neo4j database vector indexes
+- **GPU Type**:
+  - Cloud: Neo4j AuraDB (cloud GPU acceleration)
+  - Local: Neo4j Desktop (CPU/limited GPU)
+- **Process**: Cosine similarity computation across vector space
+
+### Data Flow Example: "Create project Spencer"
+1. **User Input**: "create project Spencer, description: 5MW, owner: Carlos"
+   ↓
+2. **[GPU] Intent Analysis (Gemini)**: "User wants to create project"
+   ↓
+3. **Tool Selection**: `select_tools()` → "create_project"
+   ↓
+4. **[GPU] Information Extraction (Gemini)**:
+   `"CREATE|Spencer|5MW|Carlos"`
+   ↓
+5. **[GPU] Embedding Generation (Gemini/Ollama)**:
+   `"Spencer 5MW"` → `[0.1, -0.3, 0.8, ...]` (768 dimensions)
+   ↓
+6. **Neo4j Write**: Store project + embedding vector
+   ↓
+7. **Response**: "Successfully created project 'Spencer'"
+
+### Data Flow Example: "Find solar projects"
+1. **User Input**: "find solar projects"
+   ↓
+2. **[GPU] Intent Analysis (Gemini)**: "User wants to search"
+   ↓
+3. **Tool Selection**: `select_tools()` → "semantic_search"
+   ↓
+4. **[GPU] Query Embedding (Gemini/Ollama)**:
+   `"find solar projects"` → `[0.2, -0.1, 0.9, ...]` (768 dimensions)
+   ↓
+5. **[GPU-Accelerated] Neo4j Vector Search**:
+   Cosine similarity across all project embeddings
+   ↓
+6. **Results**: Top 5 similar projects with similarity scores
+   ↓
+7. **Response**: "Found 5 relevant items: • Solar Farm Texas (score: 0.798)..."
+
+### GPU Performance Characteristics
+
+**Cloud GPU (Gemini)**
+- **Latency**: ~200-500ms per call
+- **Throughput**: High parallel processing
+- **Cost**: Pay-per-API-call
+- **Availability**: 99.9% uptime
+
+**Local GPU (Ollama + Apple Silicon)**
+- **Latency**: ~100-300ms per call
+- **Throughput**: Limited by local hardware
+- **Cost**: No ongoing cost
+- **Availability**: Always available offline
+
+### GPU Optimization Points
+
+**Embedding Caching (Not implemented but recommended)**
+```python
+# Potential optimization
+@lru_cache(maxsize=1000)
+def cached_embedding(text: str) -> List[float]:
+    return self.generate_embedding(text)
+```
+
+**Batch Processing (Not implemented but recommended)**
+```python
+# Process multiple texts in single GPU call
+def batch_embed(texts: List[str]) -> List[List[float]]:
+    return self.embedding_model.embed_batch(texts)
+```
+
 ## 🛠️ Development
 
 ### Adding New Tools

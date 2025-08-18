@@ -36,7 +36,7 @@ class AgentState(TypedDict):
 class AIAgent:
     def __init__(self):
         self.gemini_api_key = os.getenv("GEMINI_API_KEY")
-        self.gemini_model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")
+        self.gemini_model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
         self.ollama_host = os.getenv("OLLAMA_HOST", "http://localhost:11434")
         self.llm_model = os.getenv("LLM_MODEL", "llama3.2:3b")
         

@@ -15,6 +15,7 @@ import json
 from datetime import datetime
 
 from graph.agent_graph import get_ai_agent
+from graph.gemini_memory_agent import get_gemini_memory_agent
 from tools.project_tools import get_project_tools
 from models.domain import (
     CreateProjectRequest, CreateProcessTemplateRequest, SemanticSearchRequest,
@@ -44,15 +45,17 @@ app.add_middleware(
 
 # Initialize services
 ai_agent = None
+gemini_memory_agent = None
 project_tools = None
 
 @app.on_event("startup")
 async def startup_event():
     """Initialize services on startup"""
-    global ai_agent, project_tools
+    global ai_agent, gemini_memory_agent, project_tools
     try:
         logger.info("Starting AI Agent services...")
         ai_agent = get_ai_agent()
+        gemini_memory_agent = get_gemini_memory_agent()
         project_tools = get_project_tools()
         logger.info("✅ AI Agent services started successfully")
     except Exception as e:
@@ -75,6 +78,7 @@ async def health_check():
         "timestamp": datetime.now().isoformat(),
         "services": {
             "ai_agent": ai_agent is not None,
+            "gemini_memory_agent": gemini_memory_agent is not None,
             "project_tools": project_tools is not None
         }
     }
@@ -92,6 +96,35 @@ async def chat(request: dict):
         return {
             "response": response,
             "timestamp": datetime.now().isoformat()
+        }
+    except Exception as e:
+        logger.error(f"Chat error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+# Gemini Memory chat endpoint
+@app.post("/chat/memory")
+async def chat_memory(request: dict):
+    """Gemini Memory endpoint with 1M token persistent context"""
+    try:
+        message = request.get("message", "")
+        session_id = request.get("session_id", "default")
+        
+        if not message:
+            raise HTTPException(status_code=400, detail="Message is required")
+        
+        # Use Gemini Memory agent if available, fallback to standard agent
+        if gemini_memory_agent:
+            response = gemini_memory_agent.process_input(message, session_id)
+            agent_status = gemini_memory_agent.get_agent_status()
+        else:
+            response = ai_agent.process_input(message)
+            agent_status = {"agent_type": "langgraph", "gemini_memory_available": False}
+        
+        return {
+            "response": response,
+            "session_id": session_id,
+            "timestamp": datetime.now().isoformat(),
+            "agent_status": agent_status
         }
     except Exception as e:
         logger.error(f"Chat error: {e}")
@@ -217,13 +250,24 @@ async def websocket_endpoint(websocket: WebSocket):
             user_message = message_data.get("message", "")
             
             if user_message:
-                # Process with AI agent
-                response = ai_agent.process_input(user_message)
+                # Get session and agent preference
+                session_id = message_data.get("session_id", "default")
+                
+                # Process with available agent (Gemini Memory with fallback)
+                use_memory = message_data.get("use_memory", True)
+                if gemini_memory_agent and use_memory:
+                    response = gemini_memory_agent.process_input(user_message, session_id)
+                    agent_status = gemini_memory_agent.get_agent_status()
+                else:
+                    response = ai_agent.process_input(user_message)
+                    agent_status = {"agent_type": "langgraph", "gemini_memory_available": False}
                 
                 # Send response back
                 response_data = {
                     "type": "response",
                     "message": response,
+                    "session_id": session_id,
+                    "agent_status": agent_status,
                     "timestamp": datetime.now().isoformat()
                 }
                 await manager.send_personal_message(json.dumps(response_data), websocket)
@@ -244,13 +288,13 @@ async def websocket_endpoint(websocket: WebSocket):
         manager.disconnect(websocket)
 
 # Serve static files (frontend)
-app.mount("/static", StaticFiles(directory="../frontend"), name="static")
+# app.mount("/static", StaticFiles(directory="../frontend"), name="static")
 
 @app.get("/", response_class=HTMLResponse)
 async def read_root():
     """Serve the frontend"""
     try:
-        with open("../frontend/index.html", "r") as f:
+        with open("frontend/index.html", "r") as f:
             return HTMLResponse(content=f.read())
     except FileNotFoundError:
         return HTMLResponse(content="""
@@ -272,4 +316,4 @@ if __name__ == "__main__":
     port = int(os.getenv("APP_PORT", 8000))
     
     logger.info(f"🚀 Starting AI Agent server at http://{host}:{port}")
-    uvicorn.run(app, host=host, port=port, reload=True)
+    uvicorn.run(app, host=host, port=port)
