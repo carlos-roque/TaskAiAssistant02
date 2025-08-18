@@ -9,6 +9,8 @@ A local-first AI Agent for Mac M2 Pro that demonstrates the MVP requirements:
 - ✅ Ollama fallback for local LLM/embeddings
 - ✅ Natural language interface for project/process management
 - ✅ Semantic search with vector similarity
+- ✅ **Multi-layer learning system with persistent memory**
+- ✅ **User preference learning and behavioral adaptation**
 - ✅ Docker containerization
 - ✅ Simple web frontend for testing
 
@@ -25,6 +27,8 @@ A local-first AI Agent for Mac M2 Pro that demonstrates the MVP requirements:
 The system implements the complete domain model from the MVP spec:
 
 ### Neo4j Nodes:
+
+**Business Domain:**
 - `Project` {id, name, description, owner, created_at, embedding}
 - `ProcessTemplate` {id, name, description, owner, embedding}
 - `ProcessVersion` {id, version_number, summary, created_at, is_latest, embedding}
@@ -32,13 +36,24 @@ The system implements the complete domain model from the MVP spec:
 - `TaskTemplate` {id, name, description, acceptance, embedding}
 - `TaskInstance` {id, status, assignee}
 
+**Learning System:**
+- `UserProfile` {user_id, name, role, preferences, communication_style}
+- `UserFeedback` {id, user_id, feedback_type, original_request, agent_response, embedding}
+- `LearningPattern` {id, user_id, pattern_type, confidence_score, frequency, examples}
+
 ### Relationships:
+
+**Business Domain:**
 - `(Project)-[:USES_PROCESS_VERSION]->(ProcessVersion)`
 - `(ProcessTemplate)-[:HAS_VERSION]->(ProcessVersion)`
 - `(ProcessVersion)-[:HAS_TASK_TEMPLATE]->(TaskTemplate)`
 - `(ProcessInstance)-[:REALIZES]->(ProcessVersion)`
 - `(ProcessInstance)-[:HAS_TASK_INSTANCE]->(TaskInstance)`
 - `(TaskInstance)-[:INSTANCE_OF]->(TaskTemplate)`
+
+**Learning System:**
+- `(UserProfile)-[:PROVIDED_FEEDBACK]->(UserFeedback)`
+- `(UserProfile)-[:HAS_LEARNING_PATTERN]->(LearningPattern)`
 
 ## Project Structure
 ```
@@ -134,13 +149,21 @@ The AI Agent understands natural language queries like:
 
 **Learning & Feedback:**
 - "What have you learned about my preferences?"
-- Provide feedback to improve responses
+- "I prefer project names with capacity in MW"
+- "When I ask to create a process, use standard templates immediately"
+- "Show me the learning summary for my user profile"
 
 ### API Endpoints
 - **Web Interface**: http://localhost:8001
 - **API Documentation**: http://localhost:8001/docs
 - **Health Check**: http://localhost:8001/health
 - **Neo4j Browser**: http://localhost:7474
+
+**Learning System APIs:**
+- **Memory Chat**: `POST /chat/memory` - Chat with persistent memory and learning
+- **Feedback Collection**: `POST /feedback` - Provide feedback for learning improvement
+- **Learning Summary**: `GET /learning/summary/{user_id}` - View learned patterns
+- **Update Preferences**: `POST /learning/preferences` - Update user preferences
 
 ## 🧪 Testing
 
@@ -221,6 +244,87 @@ UserInput → ToolSelector → ToolExecutor → ResponseFormatter
 - `create_process_template(name, description, tasks[])`
 - `list_processes(project_id?)`
 - `semantic_search(query, labels[], limit)`
+
+### 🧠 Multi-Layer Learning System
+
+The AI Agent implements a sophisticated **3-layer learning architecture** that enables persistent memory, user preference learning, and behavioral adaptation:
+
+#### **Layer 1: Conversation Memory (Gemini 1M Token Context)**
+- **Purpose**: Maintains conversation flow and short-term context
+- **Implementation**: Gemini 2.5 Flash's native 1M token context window
+- **Storage**: Session-based in `/tmp/gemini_sessions.json`
+- **Features**:
+  - Persistent conversations across sessions
+  - Context truncation at 800K tokens while preserving continuity
+  - Natural conversation flow with memory of previous exchanges
+
+#### **Layer 2: Structured Learning (Neo4j Graph Database)**
+- **Purpose**: Long-term user behavior analysis and pattern recognition
+- **Nodes**: `UserProfile`, `UserFeedback`, `LearningPattern`
+- **Features**:
+  - User preference storage (communication style, default values, workflow preferences)
+  - Feedback collection with vector embeddings for semantic similarity
+  - Pattern recognition with confidence scoring (0.5 → 0.7 → 0.9 based on frequency)
+  - Learning pattern types: naming conventions, detail preferences, process workflows
+
+#### **Layer 3: Adaptive Behavior (Real-time Pattern Application)**
+- **Purpose**: Apply learned patterns to enhance responses
+- **Implementation**: Context injection into LLM calls
+- **Features**:
+  - Real-time user profile application
+  - Communication style adaptation
+  - Workflow preference guidance
+  - Confidence-based pattern suggestions
+
+#### **Learning Data Flow**
+```
+User Input → Intent Analysis → Tool Execution → Learning Collection → Adaptive Response
+     ↓              ↓               ↓                ↓                    ↓
+   Gemini         Gemini         Neo4j          Neo4j Graph         Gemini + Context
+  Analysis       Extraction     Database       + Embeddings         + Patterns
+```
+
+**Example Learning Progression:**
+1. **First Interaction**: User creates project → Basic response
+2. **Feedback**: "I prefer project names with capacity and location"
+3. **Pattern Creation**: `project_naming_convention` pattern with confidence 0.5
+4. **Pattern Recognition**: After 3 similar feedbacks → confidence 0.9
+5. **Adaptive Response**: AI automatically suggests naming conventions for new projects
+
+#### **Learning Triggers and Pattern Types**
+
+**Naming Conventions** (`project_naming_convention`):
+- Triggered by feedback containing "name", "naming", "called"
+- Examples: "Solar Farm Texas 500MW", "Wind Project Montana 200MW"
+- Applied during project/process creation
+
+**Communication Style** (`detail_level`):
+- Triggered by "more detail", "too much detail", "simpler"
+- Values: "brief", "detailed", "comprehensive"
+- Applied to response generation
+
+**Process Preferences** (`process_preference`):
+- Triggered by feedback about workflow steps
+- Examples: "step-by-step", "overview first", "immediate creation"
+- Applied during process template creation
+
+**Usage Examples:**
+```bash
+# View user learning summary
+curl -X GET "http://localhost:8001/learning/summary/carlos"
+
+# Provide feedback for learning
+curl -X POST "http://localhost:8001/feedback" -d '{
+  "user_id": "carlos",
+  "feedback_type": "correction",
+  "original_request": "create solar project",
+  "agent_response": "Created project...",
+  "user_feedback": "Include capacity in project names",
+  "suggested_improvement": "Solar Farm Arizona 50MW"
+}'
+```
+
+The learning system creates a **personalized AI assistant** that adapts to individual user preferences while maintaining context across conversations, enabling natural workflow evolution and improved user experience over time.
 
 ## 📊 GPU Usage and Data Flow
 
@@ -379,8 +483,9 @@ docker-compose exec ai-agent python database/neo4j_setup.py
 
 ## 🎯 MVP Completion Status
 
-✅ **COMPLETED - All MVP Requirements Met:**
+✅ **COMPLETED - All MVP Requirements Met + Advanced Learning:**
 
+**Core MVP Features:**
 1. ✅ Local-first AI Agent running on Mac M2 Pro
 2. ✅ Gemini 2.5 Flash Lite as primary LLM
 3. ✅ LangGraph orchestration with proper workflow
@@ -394,4 +499,12 @@ docker-compose exec ai-agent python database/neo4j_setup.py
 11. ✅ Natural language interface
 12. ✅ Apple Silicon optimization
 
-The system successfully demonstrates the complete MVP workflow and runs efficiently on MacBook Pro M2.
+**Advanced Learning Features:**
+13. ✅ **Multi-layer learning system** with 3-tier architecture
+14. ✅ **Persistent memory** via Gemini 1M token context + Neo4j storage
+15. ✅ **User preference learning** with pattern recognition and confidence scoring
+16. ✅ **Behavioral adaptation** based on feedback and usage patterns
+17. ✅ **Learning APIs** for feedback collection and pattern viewing
+18. ✅ **Context-aware responses** that improve over time
+
+The system successfully demonstrates the complete MVP workflow with **personalized AI learning capabilities** and runs efficiently on MacBook Pro M2, creating a truly adaptive enterprise AI assistant.
