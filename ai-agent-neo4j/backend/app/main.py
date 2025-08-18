@@ -21,6 +21,7 @@ from models.domain import (
     CreateProjectRequest, CreateProcessTemplateRequest, SemanticSearchRequest,
     ToolResponse
 )
+from models.learning import CollectFeedbackRequest, UpdatePreferencesRequest
 from database.connection import close_neo4j_connection
 
 # Configure logging
@@ -113,8 +114,9 @@ async def chat_memory(request: dict):
             raise HTTPException(status_code=400, detail="Message is required")
         
         # Use Gemini Memory agent if available, fallback to standard agent
+        user_id = request.get("user_id", "carlos")  # Get user_id from request
         if gemini_memory_agent:
-            response = gemini_memory_agent.process_input(message, session_id)
+            response = gemini_memory_agent.process_input(message, session_id, user_id)
             agent_status = gemini_memory_agent.get_agent_status()
         else:
             response = ai_agent.process_input(message)
@@ -222,6 +224,75 @@ async def semantic_search(request: SemanticSearchRequest):
         logger.error(f"Search error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+# Learning and Feedback endpoints
+@app.post("/feedback")
+async def collect_feedback(request: dict):
+    """Collect user feedback for learning"""
+    try:
+        user_id = request.get("user_id", "carlos")
+        session_id = request.get("session_id", "default")
+        feedback_type = request.get("feedback_type", "correction")
+        original_request = request.get("original_request", "")
+        agent_response = request.get("agent_response", "")
+        user_feedback = request.get("user_feedback", "")
+        suggested_improvement = request.get("suggested_improvement")
+        
+        if not all([original_request, agent_response, user_feedback]):
+            raise HTTPException(status_code=400, detail="Missing required feedback fields")
+        
+        if gemini_memory_agent:
+            response = gemini_memory_agent.collect_user_feedback(
+                user_id, session_id, feedback_type, 
+                original_request, agent_response, user_feedback, suggested_improvement
+            )
+            return {"response": response, "status": "feedback_collected"}
+        else:
+            return {"response": "Feedback collection not available", "status": "unavailable"}
+            
+    except Exception as e:
+        logger.error(f"Feedback collection error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/learning/summary/{user_id}")
+async def get_learning_summary(user_id: str):
+    """Get learning summary for a user"""
+    try:
+        if gemini_memory_agent:
+            summary = gemini_memory_agent.get_user_learning_summary(user_id)
+            return {"summary": summary, "user_id": user_id}
+        else:
+            return {"summary": "Learning system not available", "user_id": user_id}
+            
+    except Exception as e:
+        logger.error(f"Learning summary error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/learning/preferences")
+async def update_preferences(request: dict):
+    """Update user preferences"""
+    try:
+        user_id = request.get("user_id", "carlos")
+        preferences = request.get("preferences", {})
+        communication_style = request.get("communication_style")
+        
+        if gemini_memory_agent:
+            from tools.learning_tools import get_learning_tools
+            learning_tools = get_learning_tools()
+            
+            update_request = UpdatePreferencesRequest(
+                preferences=preferences,
+                communication_style=communication_style
+            )
+            
+            result = learning_tools.update_user_preferences(user_id, update_request)
+            return {"response": result.message, "success": result.success}
+        else:
+            return {"response": "Learning system not available", "success": False}
+            
+    except Exception as e:
+        logger.error(f"Preferences update error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
 # WebSocket endpoint for real-time chat
 class ConnectionManager:
     def __init__(self):
@@ -252,11 +323,12 @@ async def websocket_endpoint(websocket: WebSocket):
             if user_message:
                 # Get session and agent preference
                 session_id = message_data.get("session_id", "default")
+                user_id = message_data.get("user_id", "carlos")
                 
                 # Process with available agent (Gemini Memory with fallback)
                 use_memory = message_data.get("use_memory", True)
                 if gemini_memory_agent and use_memory:
-                    response = gemini_memory_agent.process_input(user_message, session_id)
+                    response = gemini_memory_agent.process_input(user_message, session_id, user_id)
                     agent_status = gemini_memory_agent.get_agent_status()
                 else:
                     response = ai_agent.process_input(user_message)

@@ -12,7 +12,9 @@ import os
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
 from tools.project_tools import get_project_tools
+from tools.learning_tools import get_learning_tools
 from models.domain import CreateProjectRequest, CreateProcessTemplateRequest, SemanticSearchRequest
+from models.learning import CollectFeedbackRequest, FeedbackType, InteractionType
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +22,7 @@ class GeminiMemoryAgent:
     def __init__(self):
         self.gemini_api_key = os.getenv("GEMINI_API_KEY")
         self.project_tools = get_project_tools()
+        self.learning_tools = get_learning_tools()
         
         # Initialize Gemini with large context
         if self.gemini_api_key and self.gemini_api_key != "your_gemini_api_key_here":
@@ -268,11 +271,17 @@ Examples:
         else:
             return {"action": "conversational", "needs_extraction": False, "confidence": 0.6}
     
-    def process_input(self, user_input: str, session_id: str = "default") -> str:
-        """Process input with Gemini's native memory and proper tool execution"""
+    def process_input(self, user_input: str, session_id: str = "default", user_id: str = "carlos") -> str:
+        """Process input with Gemini's native memory, learning, and proper tool execution"""
         try:
             if not self.available:
                 return "Gemini memory agent is not available. Please check API key configuration."
+            
+            # Initialize user profile if needed
+            self.learning_tools.create_or_update_user_profile(user_id, "Carlos Roque", "renewable_energy_manager")
+            
+            # Get user preferences and learned patterns
+            user_profile = self.learning_tools.get_user_profile(user_id)
             
             # Get session context
             messages = self._get_session_messages(session_id)
@@ -293,19 +302,38 @@ Examples:
             intent = self._analyze_user_intent(user_input, recent_context)
             logger.info(f"Intent analysis: {intent}")
             
+            # Get adaptive suggestions based on learned patterns
+            suggestions = self.learning_tools.get_adaptive_suggestions(
+                user_id, intent["action"], {"input": user_input}
+            )
+            
             # Execute tools based on intent
             tool_result = None
             if intent["action"] != "conversational":
-                tool_result = self._execute_tool_based_on_intent(intent, user_input)
+                tool_result = self._execute_tool_based_on_intent(intent, user_input, suggestions)
                 logger.info(f"Tool result: {tool_result}")
             
-            # Prepare context for Gemini
+            # Prepare context for Gemini with learning insights
             if tool_result:
-                # Add both user input and actual tool result
-                enhanced_input = f"User request: {user_input}\n\nActual database result: {tool_result}\n\nPlease respond based on the actual database result, not assumptions."
+                # Add user input, tool result, and learning context
+                learning_context = self._build_learning_context(user_profile, suggestions)
+                enhanced_input = f"""User request: {user_input}
+
+Actual database result: {tool_result}
+
+{learning_context}
+
+Please respond based on the actual database result and user preferences, not assumptions."""
                 messages.append(HumanMessage(content=enhanced_input))
             else:
-                messages.append(HumanMessage(content=user_input))
+                # For conversational responses, include user preferences
+                learning_context = self._build_learning_context(user_profile, suggestions)
+                enhanced_input = f"""User request: {user_input}
+
+{learning_context}
+
+Please respond according to the user's communication style and preferences."""
+                messages.append(HumanMessage(content=enhanced_input))
             
             # Truncate if needed to stay within context limits
             messages = self._truncate_context_if_needed(messages)
@@ -326,7 +354,7 @@ Examples:
             logger.error(f"Gemini memory processing failed: {e}")
             return f"I encountered an error processing your request: {str(e)}"
     
-    def _execute_tool_based_on_intent(self, intent: Dict[str, Any], user_input: str) -> str:
+    def _execute_tool_based_on_intent(self, intent: Dict[str, Any], user_input: str, suggestions: Dict[str, Any] = None) -> str:
         """Execute the appropriate tool based on intent analysis"""
         action = intent["action"]
         
@@ -438,6 +466,112 @@ Examples:
                 "context_usage": f"{(total_chars / 4000000) * 100:.1f}%"  # % of 1M token limit
             }
         return {"error": "Session not found"}
+    
+    def _build_learning_context(self, user_profile: Dict[str, Any], suggestions: Dict[str, Any]) -> str:
+        """Build learning context for enhanced responses"""
+        if not user_profile and not suggestions.get("patterns"):
+            return ""
+        
+        context_parts = []
+        
+        if user_profile:
+            context_parts.append("USER PROFILE:")
+            context_parts.append(f"- Name: {user_profile.get('name', 'User')}")
+            context_parts.append(f"- Role: {user_profile.get('role', 'user')}")
+            context_parts.append(f"- Communication Style: {user_profile.get('communication_style', 'detailed')}")
+            
+            preferences = user_profile.get('preferences', {})
+            if preferences:
+                context_parts.append("- Preferences:")
+                for key, value in preferences.items():
+                    context_parts.append(f"  • {key}: {value}")
+        
+        patterns = suggestions.get("patterns", [])
+        if patterns:
+            context_parts.append("\nLEARNED PATTERNS:")
+            for pattern in patterns:
+                context_parts.append(f"- {pattern['description']}")
+                if pattern.get('examples'):
+                    context_parts.append(f"  Examples: {pattern['examples']}")
+        
+        return "\n".join(context_parts)
+    
+    def collect_user_feedback(self, user_id: str, session_id: str, feedback_type: str, 
+                            original_request: str, agent_response: str, user_feedback: str,
+                            suggested_improvement: str = None) -> str:
+        """Collect user feedback for learning"""
+        try:
+            # Map feedback type
+            feedback_type_enum = FeedbackType(feedback_type.lower())
+            
+            # Determine interaction type from context
+            interaction_type = InteractionType.GENERAL_CHAT
+            if "project" in original_request.lower():
+                interaction_type = InteractionType.PROJECT_CREATION
+            elif "process" in original_request.lower():
+                interaction_type = InteractionType.PROCESS_CREATION
+            elif "search" in original_request.lower() or "find" in original_request.lower():
+                interaction_type = InteractionType.SEARCH_QUERY
+            
+            # Create feedback request
+            feedback_request = CollectFeedbackRequest(
+                session_id=session_id,
+                feedback_type=feedback_type_enum,
+                interaction_type=interaction_type,
+                original_request=original_request,
+                agent_response=agent_response,
+                user_feedback=user_feedback,
+                suggested_improvement=suggested_improvement
+            )
+            
+            # Collect feedback
+            result = self.learning_tools.collect_feedback(user_id, feedback_request)
+            
+            if result.success:
+                insights_text = ""
+                if result.learned_insights:
+                    insights_text = f"\n\nI've learned: {', '.join(result.learned_insights)}"
+                return f"Thank you for the feedback! I'll use this to improve my responses.{insights_text}"
+            else:
+                return "Thank you for the feedback! I'll work on improving."
+                
+        except Exception as e:
+            logger.error(f"Failed to collect feedback: {e}")
+            return "Thank you for the feedback! I'll work on improving."
+    
+    def get_user_learning_summary(self, user_id: str) -> str:
+        """Get a summary of what the agent has learned about the user"""
+        try:
+            user_profile = self.learning_tools.get_user_profile(user_id)
+            patterns = self.learning_tools.get_user_patterns(user_id)
+            
+            if not user_profile and not patterns:
+                return "I haven't learned specific patterns about your preferences yet. Please provide feedback to help me improve!"
+            
+            summary_parts = []
+            
+            if user_profile:
+                summary_parts.append(f"**User Profile**: {user_profile.get('name', 'Unknown')} - {user_profile.get('role', 'user')}")
+                summary_parts.append(f"**Communication Style**: {user_profile.get('communication_style', 'detailed')}")
+                
+                preferences = user_profile.get('preferences', {})
+                if preferences:
+                    summary_parts.append("**Preferences**:")
+                    for key, value in preferences.items():
+                        summary_parts.append(f"  • {key}: {value}")
+            
+            if patterns:
+                summary_parts.append(f"\n**Learned Patterns** ({len(patterns)} patterns):")
+                for pattern in patterns[:5]:  # Show top 5 patterns
+                    confidence = pattern['confidence']
+                    frequency = pattern['frequency']
+                    summary_parts.append(f"  • {pattern['description']} (confidence: {confidence:.1f}, frequency: {frequency})")
+            
+            return "\n".join(summary_parts)
+            
+        except Exception as e:
+            logger.error(f"Failed to get learning summary: {e}")
+            return "I'm having trouble accessing my learning data right now."
 
 # Global Gemini memory agent instance  
 gemini_memory_agent: Optional[GeminiMemoryAgent] = None
