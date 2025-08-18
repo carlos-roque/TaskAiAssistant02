@@ -42,7 +42,12 @@ class Neo4jSetup:
             "CREATE CONSTRAINT process_version_id_unique IF NOT EXISTS FOR (pv:ProcessVersion) REQUIRE pv.id IS UNIQUE",
             "CREATE CONSTRAINT process_instance_id_unique IF NOT EXISTS FOR (pi:ProcessInstance) REQUIRE pi.id IS UNIQUE",
             "CREATE CONSTRAINT task_template_id_unique IF NOT EXISTS FOR (tt:TaskTemplate) REQUIRE tt.id IS UNIQUE",
-            "CREATE CONSTRAINT task_instance_id_unique IF NOT EXISTS FOR (ti:TaskInstance) REQUIRE ti.id IS UNIQUE"
+            "CREATE CONSTRAINT task_instance_id_unique IF NOT EXISTS FOR (ti:TaskInstance) REQUIRE ti.id IS UNIQUE",
+            # Dynamic tool constraints
+            "CREATE CONSTRAINT dynamic_tool_id_unique IF NOT EXISTS FOR (dt:DynamicTool) REQUIRE dt.id IS UNIQUE",
+            "CREATE CONSTRAINT user_profile_user_id_unique IF NOT EXISTS FOR (up:UserProfile) REQUIRE up.user_id IS UNIQUE",
+            "CREATE CONSTRAINT user_feedback_id_unique IF NOT EXISTS FOR (uf:UserFeedback) REQUIRE uf.id IS UNIQUE",
+            "CREATE CONSTRAINT learning_pattern_id_unique IF NOT EXISTS FOR (lp:LearningPattern) REQUIRE lp.id IS UNIQUE"
         ]
         
         with self.driver.session() as session:
@@ -72,6 +77,11 @@ class Neo4jSetup:
             {
                 "name": "task_template_embeddings",
                 "query": "CREATE VECTOR INDEX task_template_embeddings IF NOT EXISTS FOR (tt:TaskTemplate) ON tt.embedding OPTIONS {indexConfig: {`vector.dimensions`: 768, `vector.similarity_function`: 'cosine'}}"
+            },
+            # Dynamic tool vector indexes
+            {
+                "name": "user_feedback_embeddings",
+                "query": "CREATE VECTOR INDEX user_feedback_embeddings IF NOT EXISTS FOR (uf:UserFeedback) ON uf.embedding OPTIONS {indexConfig: {`vector.dimensions`: 768, `vector.similarity_function`: 'cosine'}}"
             }
         ]
         
@@ -92,7 +102,14 @@ class Neo4jSetup:
             "CREATE INDEX process_version_latest_index IF NOT EXISTS FOR (pv:ProcessVersion) ON pv.is_latest",
             "CREATE INDEX task_template_name_index IF NOT EXISTS FOR (tt:TaskTemplate) ON tt.name",
             "CREATE INDEX process_instance_status_index IF NOT EXISTS FOR (pi:ProcessInstance) ON pi.status",
-            "CREATE INDEX task_instance_status_index IF NOT EXISTS FOR (ti:TaskInstance) ON ti.status"
+            "CREATE INDEX task_instance_status_index IF NOT EXISTS FOR (ti:TaskInstance) ON ti.status",
+            # Dynamic tool indexes
+            "CREATE INDEX dynamic_tool_name_index IF NOT EXISTS FOR (dt:DynamicTool) ON dt.name",
+            "CREATE INDEX dynamic_tool_type_index IF NOT EXISTS FOR (dt:DynamicTool) ON dt.tool_type",
+            "CREATE INDEX dynamic_tool_status_index IF NOT EXISTS FOR (dt:DynamicTool) ON dt.status",
+            "CREATE INDEX dynamic_tool_created_by_index IF NOT EXISTS FOR (dt:DynamicTool) ON dt.created_by",
+            "CREATE INDEX user_feedback_type_index IF NOT EXISTS FOR (uf:UserFeedback) ON uf.feedback_type",
+            "CREATE INDEX learning_pattern_type_index IF NOT EXISTS FOR (lp:LearningPattern) ON lp.pattern_type"
         ]
         
         with self.driver.session() as session:

@@ -13,8 +13,10 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
 from tools.project_tools import get_project_tools
 from tools.learning_tools import get_learning_tools
+from tools.dynamic_tool_generator import get_dynamic_tool_generator
 from models.domain import CreateProjectRequest, CreateProcessTemplateRequest, SemanticSearchRequest
 from models.learning import CollectFeedbackRequest, FeedbackType, InteractionType
+from models.dynamic_tools import ToolGenerationRequest
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +25,7 @@ class GeminiMemoryAgent:
         self.gemini_api_key = os.getenv("GEMINI_API_KEY")
         self.project_tools = get_project_tools()
         self.learning_tools = get_learning_tools()
+        self.dynamic_tool_generator = get_dynamic_tool_generator()
         
         # Initialize Gemini with large context
         if self.gemini_api_key and self.gemini_api_key != "your_gemini_api_key_here":
@@ -109,6 +112,7 @@ YOUR CAPABILITIES:
 - Create and manage projects (create_project, list_projects)
 - Create and manage process templates (create_process_template, list_processes)
 - Search knowledge graph (semantic_search)
+- **LEARN AND CREATE NEW TOOLS**: When users need functionality that doesn't exist, you can create new tools dynamically
 - Guide users through multi-step workflows
 - Maintain conversation context and remember previous discussions
 
@@ -200,6 +204,30 @@ Always maintain helpful, context-aware responses that build on our conversation 
     
     def _analyze_user_intent(self, user_input: str, conversation_context: str) -> Dict[str, Any]:
         """Analyze user intent using Gemini to determine the right action"""
+        
+        # First check if user needs a new tool
+        if self.dynamic_tool_generator.available:
+            tool_need = self.dynamic_tool_generator.detect_tool_need(user_input)
+            if tool_need.needs_new_tool and tool_need.confidence >= 0.6:
+                return {
+                    "action": "create_dynamic_tool",
+                    "tool_spec": tool_need,
+                    "confidence": tool_need.confidence
+                }
+        
+        # Check if user is requesting a dynamic tool we already have
+        user_tools = self.dynamic_tool_generator.list_user_tools("carlos")
+        dynamic_tool_names = [tool.name for tool in user_tools]
+        
+        # Check if this matches an existing dynamic tool pattern
+        for tool in user_tools:
+            if any(keyword in user_input.lower() for keyword in tool.name.split('_')):
+                return {
+                    "action": tool.name,
+                    "tool_id": tool.id,
+                    "confidence": 0.9
+                }
+        
         analysis_prompt = f"""You are an AI agent analyzer. Analyze this user message and determine the appropriate action.
 
 CONVERSATION CONTEXT:
@@ -214,6 +242,9 @@ AVAILABLE ACTIONS:
 4. list_processes - List process templates
 5. semantic_search - Search for projects/processes/tasks by keywords
 6. conversational - No tool needed, just respond conversationally
+
+DYNAMIC TOOLS AVAILABLE: {dynamic_tool_names}
+- If user requests functionality matching a dynamic tool name, use that tool
 
 ANALYSIS RULES:
 - If user asks to create/add/new project → create_project
@@ -359,6 +390,20 @@ Please respond according to the user's communication style and preferences."""
         action = intent["action"]
         
         try:
+            # Handle dynamic tool creation
+            if action == "create_dynamic_tool":
+                return self._handle_dynamic_tool_creation(intent["tool_spec"], user_input)
+            
+            # Check if it's a dynamic tool (by action name or tool_id)
+            tool_id = intent.get("tool_id")
+            if tool_id:
+                return self._execute_dynamic_tool(tool_id, user_input)
+            
+            dynamic_tool = self.dynamic_tool_generator.get_tool(action)
+            if dynamic_tool:
+                return self._execute_dynamic_tool(action, user_input)
+            
+            # Handle static tools
             if action == "list_projects":
                 return self._execute_tool_call("list_projects", {})
             
@@ -572,6 +617,143 @@ Examples:
         except Exception as e:
             logger.error(f"Failed to get learning summary: {e}")
             return "I'm having trouble accessing my learning data right now."
+
+    def _handle_dynamic_tool_creation(self, tool_spec: Dict, user_input: str) -> str:
+        """Handle creation of new dynamic tool"""
+        try:
+            # Extract parameters from user input
+            extracted_params = self._extract_tool_parameters(user_input, tool_spec.functionality)
+            
+            # Generate the tool
+            request = ToolGenerationRequest(
+                functionality_description=tool_spec.functionality,
+                expected_parameters=tool_spec.suggested_parameters,
+                target_entities=self._identify_target_entities(user_input),
+                user_id="carlos",
+                examples=[user_input]
+            )
+            
+            new_tool = self.dynamic_tool_generator.generate_tool(request)
+            validation = self.dynamic_tool_generator.validate_tool(new_tool)
+            
+            if validation.is_valid:
+                register_result = self.dynamic_tool_generator.register_tool(new_tool)
+                if register_result.success:
+                    return f"✅ I've created a new tool: **'{new_tool.name}'**!\n\n📝 **Description**: {new_tool.description}\n\n🔧 **Parameters**: {', '.join(new_tool.parameters.keys())}\n\nYou can now use this tool by describing what you want to do. Try saying something like: 'Add a Site Survey task to the Desert Sun Arizona project'"
+                else:
+                    return f"❌ Created the tool but couldn't register it: {register_result.error}"
+            else:
+                return f"❌ Couldn't create the tool due to validation issues:\n" + "\n".join([f"• {error}" for error in validation.errors])
+                
+        except Exception as e:
+            logger.error(f"Dynamic tool creation failed: {e}")
+            return f"❌ Error creating dynamic tool: {str(e)}"
+
+    def _execute_dynamic_tool(self, tool_id: str, user_input: str) -> str:
+        """Execute a dynamic tool with parameters extracted from user input"""
+        try:
+            tool = self.dynamic_tool_generator.get_tool(tool_id)
+            if not tool:
+                return f"❌ Tool {tool_id} not found"
+            
+            # Extract parameters from user input
+            parameters = self._extract_tool_parameters(user_input, tool.description)
+            
+            # Execute the tool
+            result = self.dynamic_tool_generator.execute_dynamic_tool(tool_id, parameters)
+            
+            if result["success"]:
+                return f"✅ **{tool.name}** executed successfully!\n\nResult: {self._format_tool_result(result['result'])}"
+            else:
+                return f"❌ Tool execution failed: {result.get('error', 'Unknown error')}"
+                
+        except Exception as e:
+            logger.error(f"Dynamic tool execution failed: {e}")
+            return f"❌ Error executing tool: {str(e)}"
+
+    def _extract_tool_parameters(self, user_input: str, tool_description: str) -> Dict[str, Any]:
+        """Extract parameters for tool execution from user input"""
+        try:
+            extraction_prompt = f"""
+            Extract parameters from this user input for tool execution:
+            
+            User input: "{user_input}"
+            Tool description: "{tool_description}"
+            
+            Extract these types of information and use EXACT parameter names:
+            - name: The main name mentioned (project name, task name, etc.)
+            - description: Any description or details provided
+            - owner: Owner or assignee mentioned
+            - project_id: If user mentions existing project, look for project ID pattern like "wind-farm-montana-70681894"
+            - task_name: Task names mentioned (also map to 'name' field)
+            - task_description: Task descriptions (also map to 'description' field)
+            
+            IMPORTANT: 
+            - If you see a project name like "Wind Farm Montana", look for its ID pattern
+            - Extract both task_name->name and task_description->description for compatibility
+            - Return empty object {{}} if no clear parameters found
+            
+            Respond with ONLY a JSON object:
+            {{"parameter_name": "value", "another_param": "value"}}
+            
+            Examples:
+            "Create Wind Farm Texas project owned by GreenCorp" -> {{"name": "Wind Farm Texas", "description": "", "owner": "GreenCorp"}}
+            "Add Site Survey task to wind-farm-montana-70681894" -> {{"project_id": "wind-farm-montana-70681894", "name": "Site Survey", "task_name": "Site Survey"}}
+            """
+            
+            response = self.llm.invoke([
+                SystemMessage(content="You are a parameter extractor. Return only valid JSON."),
+                HumanMessage(content=extraction_prompt)
+            ])
+            
+            import re
+            import json
+            json_match = re.search(r'\{.*\}', response.content, re.DOTALL)
+            if json_match:
+                params = json.loads(json_match.group())
+                logger.info(f"Extracted parameters: {params}")
+                return params
+            else:
+                logger.warning("No JSON found in parameter extraction response")
+                return {}
+                
+        except Exception as e:
+            logger.error(f"Parameter extraction failed: {e}")
+            return {}
+
+    def _identify_target_entities(self, user_input: str) -> List[str]:
+        """Identify what Neo4j entities the tool should work with"""
+        user_lower = user_input.lower()
+        entities = []
+        
+        if any(word in user_lower for word in ["project", "projects"]):
+            entities.append("Project")
+        if any(word in user_lower for word in ["task", "tasks"]):
+            entities.append("TaskTemplate")
+        if any(word in user_lower for word in ["process", "processes"]):
+            entities.append("ProcessTemplate")
+        if any(word in user_lower for word in ["user", "assign", "assignee"]):
+            entities.append("UserProfile")
+            
+        return entities if entities else ["Project"]  # Default to Project
+
+    def _format_tool_result(self, result: Any) -> str:
+        """Format tool execution result for display"""
+        if isinstance(result, list):
+            if len(result) == 0:
+                return "No results returned"
+            elif len(result) == 1:
+                item = result[0]
+                if isinstance(item, dict):
+                    return ", ".join([f"{k}: {v}" for k, v in item.items()])
+                else:
+                    return str(item)
+            else:
+                return f"{len(result)} items processed"
+        elif isinstance(result, dict):
+            return ", ".join([f"{k}: {v}" for k, v in result.items()])
+        else:
+            return str(result)
 
 # Global Gemini memory agent instance  
 gemini_memory_agent: Optional[GeminiMemoryAgent] = None
