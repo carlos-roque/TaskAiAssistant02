@@ -157,8 +157,8 @@
                 document.getElementById('loading').style.display = 'block';
                 document.getElementById('nodes-container').style.display = 'none';
                 
-                // Use current host if served from backend, otherwise default to 8001
-                const host = window.location.port === '8001' ? window.location.host : 'localhost:8001';
+                // Always use current host since frontend is served from port 8001
+                const host = window.location.host;
                 const response = await fetch(`http://${host}/graph/data`);
                 const data = await response.json();
                 

@@ -106,12 +106,13 @@ This script will:
 ## 🎮 Usage
 
 ### Web Interface
-Access the web interface at: **http://localhost:8000**
+Access the web interface at: **http://localhost:8001**
 
 The interface provides:
 - Real-time chat with the AI Agent
 - Quick action buttons for common tasks
 - Example queries to get started
+- Learning capabilities with feedback collection
 
 ### Supported Commands
 The AI Agent understands natural language queries like:
@@ -131,10 +132,14 @@ The AI Agent understands natural language queries like:
 - "Search for solar energy projects"
 - "Find tasks related to permits"
 
+**Learning & Feedback:**
+- "What have you learned about my preferences?"
+- Provide feedback to improve responses
+
 ### API Endpoints
-- **Web Interface**: http://localhost:8000
-- **API Documentation**: http://localhost:8000/docs
-- **Health Check**: http://localhost:8000/health
+- **Web Interface**: http://localhost:8001
+- **API Documentation**: http://localhost:8001/docs
+- **Health Check**: http://localhost:8001/health
 - **Neo4j Browser**: http://localhost:7474
 
 ## 🧪 Testing
@@ -353,7 +358,7 @@ def batch_embed(texts: List[str]) -> List[List[float]]:
 ### Common Issues
 1. **Neo4j Connection Failed**: Ensure Docker is running and Neo4j container is healthy
 2. **Ollama Models Not Found**: Run `ollama pull nomic-embed-text` and `ollama pull llama3.2:3b`
-3. **Port Conflicts**: Check if ports 8000, 7474, 7687, 11434 are available
+3. **Port Conflicts**: Check if ports 8001, 7474, 7687, 11434 are available
 
 ### Logs
 ```bash

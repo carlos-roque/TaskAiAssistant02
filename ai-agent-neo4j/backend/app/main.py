@@ -44,6 +44,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Mount static files (frontend) - serve from /frontend directory
+app.mount("/static", StaticFiles(directory="/app/frontend"), name="static")
+
 # Initialize services
 ai_agent = None
 gemini_memory_agent = None
@@ -69,6 +72,16 @@ async def shutdown_event():
     logger.info("Shutting down AI Agent services...")
     close_neo4j_connection()
     logger.info("✅ AI Agent services stopped")
+
+# Root endpoint - serve frontend
+@app.get("/", response_class=HTMLResponse)
+async def serve_frontend():
+    """Serve the frontend HTML"""
+    try:
+        with open("/app/frontend/index.html", "r") as f:
+            return HTMLResponse(content=f.read(), status_code=200)
+    except FileNotFoundError:
+        return HTMLResponse(content="<h1>Frontend not found</h1>", status_code=404)
 
 # Health check endpoint
 @app.get("/health")
